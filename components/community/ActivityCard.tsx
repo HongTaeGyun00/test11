@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 export interface ActivityCardProps {
-  type: "review" | "discussion" | "cat" | "emotion";
+  type: "review" | "discussion" | "cat" | "emotion" | "general";
   avatar: string;
   username: string;
   timestamp: string;
@@ -16,6 +16,9 @@ export interface ActivityCardProps {
   shares?: number;
   tags?: string[];
   className?: string;
+  onClick?: () => void;
+  onLike?: () => void;
+  isLiked?: boolean;
 }
 
 export default function ActivityCard({
@@ -31,17 +34,39 @@ export default function ActivityCard({
   comments,
   tags,
   className = "",
+  onClick,
+  onLike,
+  isLiked: initialIsLiked = false,
 }: ActivityCardProps) {
   const [likes, setLikes] = useState(initialLikes);
-  const [isLiked, setIsLiked] = useState(false);
+  const [isLiked, setIsLiked] = useState(initialIsLiked);
 
-  const handleLike = () => {
-    if (isLiked) {
-      setLikes(likes - 1);
+  // props가 변경될 때 로컬 상태 업데이트
+  useEffect(() => {
+    setLikes(initialLikes);
+    setIsLiked(initialIsLiked);
+  }, [initialLikes, initialIsLiked]);
+
+  const handleLike = (e: React.MouseEvent) => {
+    e.stopPropagation(); // 카드 클릭 이벤트와 분리
+
+    if (onLike) {
+      onLike();
     } else {
-      setLikes(likes + 1);
+      // Fallback for local state management
+      if (isLiked) {
+        setLikes(likes - 1);
+      } else {
+        setLikes(likes + 1);
+      }
+      setIsLiked(!isLiked);
     }
-    setIsLiked(!isLiked);
+  };
+
+  const handleCardClick = () => {
+    if (onClick) {
+      onClick();
+    }
   };
 
   const getCardStyle = () => {
@@ -54,6 +79,8 @@ export default function ActivityCard({
         return "border-orange-500/30";
       case "emotion":
         return "border-cyan-500/30";
+      case "general":
+        return "border-green-500/30";
       default:
         return "border-white/10";
     }
@@ -84,8 +111,18 @@ export default function ActivityCard({
       className={`
         bg-gray-800 backdrop-blur-lg border rounded-2xl p-6 mb-6 shadow-sm
         transition-all duration-300 hover:transform hover:-translate-y-1
-        hover:shadow-lg ${getCardStyle()} ${className}
+        hover:shadow-lg cursor-pointer ${getCardStyle()} ${className}
       `}
+      onClick={handleCardClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handleCardClick();
+        }
+      }}
+      tabIndex={0}
+      role="button"
+      aria-label={`${username}의 ${activityType} 게시글: ${title}`}
     >
       {/* Card Header */}
       <header className="flex items-center gap-4 mb-4">
@@ -159,13 +196,15 @@ export default function ActivityCard({
           style={{
             backgroundColor: isLiked ? "#CCFF00" : "transparent",
           }}
+          aria-label={`${isLiked ? "좋아요 취소" : "좋아요"} (${likes}개)`}
+          aria-pressed={isLiked}
         >
           <span
             className={`transition-transform duration-300 ${
               isLiked ? "scale-125" : ""
             }`}
           >
-            {isLiked ? "👍" : "👍"}
+            {isLiked ? "❤️" : "🤍"}
           </span>
           <span>{likes}</span>
         </button>
@@ -173,6 +212,10 @@ export default function ActivityCard({
         <button
           className="flex items-center gap-2 px-3 py-1 rounded-full text-sm 
                           text-gray-400 hover:text-white hover:bg-white/10 transition-all duration-300"
+          onClick={(e) => {
+            e.stopPropagation();
+            // 댓글 모달 열기 또는 댓글 섹션으로 스크롤
+          }}
         >
           <span>💬</span>
           <span>{comments}</span>
@@ -181,8 +224,12 @@ export default function ActivityCard({
         <button
           className="flex items-center gap-2 px-3 py-1 rounded-full text-sm 
                           text-gray-400 hover:text-white hover:bg-white/10 transition-all duration-300"
+          onClick={(e) => {
+            e.stopPropagation();
+            // 공유 기능 구현
+          }}
         >
-          <span>🔤</span>
+          <span>🔗</span>
           <span>공유</span>
         </button>
 
@@ -191,6 +238,10 @@ export default function ActivityCard({
           <button
             className="flex items-center gap-2 px-3 py-1 rounded-full text-sm 
                             text-gray-400 hover:text-white hover:bg-white/10 transition-all duration-300"
+            onClick={(e) => {
+              e.stopPropagation();
+              // 축하 기능 구현
+            }}
           >
             <span>🎉</span>
             <span>축하</span>
