@@ -13,6 +13,7 @@ import {
   catService,
   emotionService,
 } from "../services/communityService";
+import { useAuthStore } from "./authStore"; // Supabase 버전
 
 interface CommunityState {
   // 기존 상태들...
@@ -23,8 +24,8 @@ interface CommunityState {
   postsLoading: boolean;
   postsError: string | null;
   filters: CommunityFilters;
-  lastDoc: any;
   hasMorePosts: boolean;
+  totalPosts: number;
 
   comments: Comment[];
   commentsLoading: boolean;
@@ -38,7 +39,7 @@ interface CommunityState {
   emotionsLoading: boolean;
   emotionsError: string | null;
 
-  // 액션들 (인증 확인 로직 포함)
+  // 액션들 (Supabase 페이지네이션에 맞게 수정)
   fetchPosts: (reset?: boolean) => Promise<void>;
   fetchPostById: (id: string) => Promise<void>;
   searchPosts: (filters: CommunityFilters, reset?: boolean) => Promise<void>;
@@ -113,8 +114,8 @@ export const useCommunityStore = create<CommunityState>()(
       postsLoading: false,
       postsError: null,
       filters: {},
-      lastDoc: null,
       hasMorePosts: true,
+      totalPosts: 0,
 
       comments: [],
       commentsLoading: false,
@@ -128,24 +129,30 @@ export const useCommunityStore = create<CommunityState>()(
       emotionsLoading: false,
       emotionsError: null,
 
-      // 게시글 관련 액션들
+      // 게시글 관련 액션들 (Supabase 페이지네이션 적용)
       fetchPosts: async (reset = true) => {
         set({ postsLoading: true, postsError: null });
         try {
-          const { posts, lastDoc } = await postService.getAllPosts();
+          const pageSize = 20;
+          const offset = reset ? 0 : get().posts.length;
+
+          const { posts, hasMore, total } = await postService.getAllPosts(
+            pageSize,
+            offset
+          );
 
           if (reset) {
             set({
               posts,
-              lastDoc,
-              hasMorePosts: posts.length === 20,
+              hasMorePosts: hasMore,
+              totalPosts: total,
               postsLoading: false,
             });
           } else {
             set((state) => ({
               posts: [...state.posts, ...posts],
-              lastDoc,
-              hasMorePosts: posts.length === 20,
+              hasMorePosts: hasMore,
+              totalPosts: total,
               postsLoading: false,
             }));
           }
@@ -179,22 +186,27 @@ export const useCommunityStore = create<CommunityState>()(
       searchPosts: async (filters: CommunityFilters, reset = true) => {
         set({ postsLoading: true, postsError: null, filters });
         try {
-          const { posts, lastDoc } = await postService.getFilteredPosts(
-            filters
+          const pageSize = 20;
+          const offset = reset ? 0 : get().posts.length;
+
+          const { posts, hasMore, total } = await postService.getFilteredPosts(
+            filters,
+            pageSize,
+            offset
           );
 
           if (reset) {
             set({
               posts,
-              lastDoc,
-              hasMorePosts: posts.length === 20,
+              hasMorePosts: hasMore,
+              totalPosts: total,
               postsLoading: false,
             });
           } else {
             set((state) => ({
               posts: [...state.posts, ...posts],
-              lastDoc,
-              hasMorePosts: posts.length === 20,
+              hasMorePosts: hasMore,
+              totalPosts: total,
               postsLoading: false,
             }));
           }
@@ -208,20 +220,23 @@ export const useCommunityStore = create<CommunityState>()(
       },
 
       loadMorePosts: async () => {
-        const { lastDoc, hasMorePosts, filters } = get();
-        if (!hasMorePosts || !lastDoc) return;
+        const { hasMorePosts, filters } = get();
+        if (!hasMorePosts) return;
 
         set({ postsLoading: true });
         try {
-          const { posts, lastDoc: newLastDoc } =
+          const pageSize = 20;
+          const offset = get().posts.length;
+
+          const { posts, hasMore, total } =
             Object.keys(filters).length > 0
-              ? await postService.getFilteredPosts(filters, 20, lastDoc)
-              : await postService.getAllPosts(20, lastDoc);
+              ? await postService.getFilteredPosts(filters, pageSize, offset)
+              : await postService.getAllPosts(pageSize, offset);
 
           set((state) => ({
             posts: [...state.posts, ...posts],
-            lastDoc: newLastDoc,
-            hasMorePosts: posts.length === 20,
+            hasMorePosts: hasMore,
+            totalPosts: total,
             postsLoading: false,
           }));
         } catch (error) {
@@ -243,7 +258,7 @@ export const useCommunityStore = create<CommunityState>()(
             ...postData,
             authorId: user.uid,
             authorName: user.nickname || user.displayName || "사용자",
-            authorAvatar: user.photoURL ? "🖼️" : "👤", // 실제로는 이미지 URL 처리
+            authorAvatar: user.photoURL || null,
           };
 
           const postId = await postService.addPost(post);
@@ -267,6 +282,7 @@ export const useCommunityStore = create<CommunityState>()(
 
           set((state) => ({
             posts: [newPost, ...state.posts],
+            totalPosts: state.totalPosts + 1,
           }));
 
           return postId;
@@ -333,6 +349,7 @@ export const useCommunityStore = create<CommunityState>()(
             posts: state.posts.filter((post) => post.id !== id),
             currentPost:
               state.currentPost?.id === id ? null : state.currentPost,
+            totalPosts: Math.max(0, state.totalPosts - 1),
           }));
         } catch (error) {
           set({
@@ -448,7 +465,7 @@ export const useCommunityStore = create<CommunityState>()(
             ...commentData,
             authorId: user.uid,
             authorName: user.nickname || user.displayName || "사용자",
-            authorAvatar: user.photoURL ? "🖼️" : "👤",
+            authorAvatar: user.photoURL || null,
           };
 
           const commentId = await commentService.addComment(comment);
@@ -495,7 +512,6 @@ export const useCommunityStore = create<CommunityState>()(
         }
       },
 
-      // 나머지 액션들도 유사하게 인증 확인 로직 추가...
       updateComment: async (id, updates) => {
         try {
           const user = requireAuth();
@@ -551,14 +567,14 @@ export const useCommunityStore = create<CommunityState>()(
             comments: removeCommentFromTree(state.comments),
             posts: state.posts.map((post) =>
               post.id === postId
-                ? { ...post, comments: post.comments - 1 }
+                ? { ...post, comments: Math.max(0, post.comments - 1) }
                 : post
             ),
             currentPost:
               state.currentPost?.id === postId
                 ? {
                     ...state.currentPost,
-                    comments: state.currentPost.comments - 1,
+                    comments: Math.max(0, state.currentPost.comments - 1),
                   }
                 : state.currentPost,
           }));

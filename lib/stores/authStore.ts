@@ -14,7 +14,6 @@ interface AuthStore extends AuthState {
   login: (credentials: LoginCredentials) => Promise<void>;
   register: (credentials: RegisterCredentials) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
-  loginAnonymously: () => Promise<void>;
   logout: () => Promise<void>;
   updateProfile: (data: UpdateProfileData) => Promise<void>;
   uploadProfileImage: (file: File) => Promise<void>;
@@ -93,44 +92,15 @@ export const useAuthStore = create<AuthStore>()(
         loginWithGoogle: async () => {
           set({ loading: true, error: null });
           try {
-            const user = await authService.loginWithGoogle();
-            set({
-              user,
-              isAuthenticated: true,
-              loading: false,
-              error: null,
-            });
+            await authService.loginWithGoogle();
+            // OAuth는 리다이렉트되므로 여기서는 loading 상태만 유지
+            // 실제 상태 변경은 onAuthStateChanged에서 처리됨
           } catch (error) {
             set({
               error:
                 error instanceof Error
                   ? error.message
                   : "Google 로그인에 실패했습니다.",
-              loading: false,
-              isAuthenticated: false,
-              user: null,
-            });
-            throw error;
-          }
-        },
-
-        // 익명 로그인
-        loginAnonymously: async () => {
-          set({ loading: true, error: null });
-          try {
-            const user = await authService.loginAnonymously();
-            set({
-              user,
-              isAuthenticated: true,
-              loading: false,
-              error: null,
-            });
-          } catch (error) {
-            set({
-              error:
-                error instanceof Error
-                  ? error.message
-                  : "익명 로그인에 실패했습니다.",
               loading: false,
               isAuthenticated: false,
               user: null,

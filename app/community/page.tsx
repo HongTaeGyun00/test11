@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/lib/stores/authStore";
 import CommunityTabs from "@/components/community/CommunityTabs";
@@ -9,21 +9,55 @@ import DiscussionTab from "@/components/community/DiscussionTab";
 import ReviewTab from "@/components/community/ReviewTab";
 import CatsTab from "@/components/community/CatsTab";
 import EmotionsTab from "@/components/community/EmotionsTab";
-import LoginModal from "@/components/auth/LoginModal";
-import AuthHeader from "@/components/layout/AuthHeader";
+import SignInModal from "@/components/auth/SignInModal";
+import SignUpModal from "@/components/auth/SignUpModal";
 
 export default function CommunityPage() {
   const [activeTab, setActiveTab] = useState("feed");
-  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+  const [isSignInModalOpen, setIsSignInModalOpen] = useState(false);
+  const [isSignUpModalOpen, setIsSignUpModalOpen] = useState(false);
   const router = useRouter();
-  const { isAuthenticated, user } = useAuthStore();
+  const { isAuthenticated, user, logout, initializeAuth } = useAuthStore();
+
+  // Supabase 인증 초기화
+  useEffect(() => {
+    const unsubscribe = initializeAuth();
+    return () => {
+      if (unsubscribe && typeof unsubscribe === "function") {
+        unsubscribe();
+      }
+    };
+  }, [initializeAuth]);
 
   const handleCreatePost = () => {
     if (!isAuthenticated) {
-      setIsLoginModalOpen(true);
+      setIsSignInModalOpen(true);
       return;
     }
     router.push("/community/create");
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await logout();
+    } catch (error) {
+      console.error("로그아웃 실패:", error);
+    }
+  };
+
+  const openSignInModal = () => {
+    setIsSignUpModalOpen(false);
+    setIsSignInModalOpen(true);
+  };
+
+  const openSignUpModal = () => {
+    setIsSignInModalOpen(false);
+    setIsSignUpModalOpen(true);
+  };
+
+  const closeAllModals = () => {
+    setIsSignInModalOpen(false);
+    setIsSignUpModalOpen(false);
   };
 
   const renderActiveTab = () => {
@@ -47,7 +81,7 @@ export default function CommunityPage() {
               고양이 식구들을 만나려면 로그인해주세요.
             </p>
             <button
-              onClick={() => setIsLoginModalOpen(true)}
+              onClick={openSignInModal}
               className="px-6 py-3 rounded-lg font-medium hover:shadow-lg 
                          transition-all duration-300"
               style={{
@@ -73,7 +107,7 @@ export default function CommunityPage() {
               감정 기록을 보려면 로그인해주세요.
             </p>
             <button
-              onClick={() => setIsLoginModalOpen(true)}
+              onClick={openSignInModal}
               className="px-6 py-3 rounded-lg font-medium hover:shadow-lg 
                          transition-all duration-300"
               style={{
@@ -114,15 +148,111 @@ export default function CommunityPage() {
             </p>
           </div>
 
-          {/* Auth Header */}
+          {/* Auth Section - Desktop */}
           <div className="hidden lg:block">
-            <AuthHeader />
+            {isAuthenticated && user ? (
+              <div className="flex items-center gap-4">
+                {/* User Info */}
+                <div className="flex items-center gap-3">
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt="프로필"
+                      className="w-10 h-10 rounded-full border-2 border-[#CCFF00]"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-full bg-[#CCFF00] flex items-center justify-center text-black font-bold">
+                      {user.nickname?.charAt(0) ||
+                        user.displayName?.charAt(0) ||
+                        "U"}
+                    </div>
+                  )}
+                  <div className="text-right">
+                    <p className="text-white font-medium text-sm">
+                      {user.nickname || user.displayName || "사용자"}
+                    </p>
+                    <p className="text-gray-400 text-xs">{user.email}</p>
+                  </div>
+                </div>
+
+                {/* Logout Button */}
+                <button
+                  onClick={handleSignOut}
+                  className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors text-sm"
+                >
+                  로그아웃
+                </button>
+              </div>
+            ) : (
+              <div className="flex gap-3">
+                <button
+                  onClick={openSignInModal}
+                  className="px-4 py-2 border border-[#CCFF00] text-[#CCFF00] hover:bg-[#CCFF00] hover:text-black rounded-lg transition-all duration-300 text-sm font-medium"
+                >
+                  로그인
+                </button>
+                <button
+                  onClick={openSignUpModal}
+                  className="px-4 py-2 bg-[#CCFF00] text-black hover:bg-[#b8e600] rounded-lg transition-all duration-300 text-sm font-medium"
+                >
+                  회원가입
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Mobile Auth Header */}
+        {/* Auth Section - Mobile */}
         <div className="lg:hidden flex justify-center mb-6">
-          <AuthHeader />
+          {isAuthenticated && user ? (
+            <div className="flex flex-col items-center gap-3">
+              {/* User Info */}
+              <div className="flex items-center gap-3">
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt="프로필"
+                    className="w-12 h-12 rounded-full border-2 border-[#CCFF00]"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-[#CCFF00] flex items-center justify-center text-black font-bold text-lg">
+                    {user.nickname?.charAt(0) ||
+                      user.displayName?.charAt(0) ||
+                      "U"}
+                  </div>
+                )}
+                <div>
+                  <p className="text-white font-medium">
+                    {user.nickname || user.displayName || "사용자"}
+                  </p>
+                  <p className="text-gray-400 text-sm">{user.email}</p>
+                </div>
+              </div>
+
+              {/* Logout Button */}
+              <button
+                onClick={handleSignOut}
+                className="px-6 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
+              >
+                로그아웃
+              </button>
+            </div>
+          ) : (
+            <div className="flex gap-3">
+              <button
+                onClick={openSignInModal}
+                className="px-6 py-2 border border-[#CCFF00] text-[#CCFF00] hover:bg-[#CCFF00] hover:text-black rounded-lg transition-all duration-300 font-medium"
+              >
+                로그인
+              </button>
+              <button
+                onClick={openSignUpModal}
+                className="px-6 py-2 bg-[#CCFF00] text-black hover:bg-[#b8e600] rounded-lg transition-all duration-300 font-medium"
+              >
+                회원가입
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Welcome Message for Authenticated Users */}
@@ -151,6 +281,7 @@ export default function CommunityPage() {
           backgroundColor: "#CCFF00",
           color: "#111111",
         }}
+        title={isAuthenticated ? "새 글 작성" : "로그인 필요"}
       >
         <svg
           className="w-8 h-8"
@@ -167,10 +298,16 @@ export default function CommunityPage() {
         </svg>
       </button>
 
-      {/* Login Modal */}
-      <LoginModal
-        isOpen={isLoginModalOpen}
-        onClose={() => setIsLoginModalOpen(false)}
+      {/* Auth Modals */}
+      <SignInModal
+        isOpen={isSignInModalOpen}
+        onClose={closeAllModals}
+        onSwitchToSignUp={openSignUpModal}
+      />
+      <SignUpModal
+        isOpen={isSignUpModalOpen}
+        onClose={closeAllModals}
+        onSwitchToSignIn={openSignInModal}
       />
     </main>
   );

@@ -1,33 +1,5 @@
-import {
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signInAnonymously,
-  signOut,
-  updateProfile,
-  updatePassword,
-  updateEmail,
-  deleteUser,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  User,
-  AuthError,
-} from "firebase/auth";
-import {
-  doc,
-  getDoc,
-  setDoc,
-  updateDoc,
-  deleteDoc,
-  serverTimestamp,
-} from "firebase/firestore";
-import {
-  ref,
-  uploadBytes,
-  getDownloadURL,
-  deleteObject,
-} from "firebase/storage";
-import { auth, db, storage } from "../firebase";
+import { supabase } from "../supabase";
+import { User, AuthError } from "@supabase/supabase-js";
 import {
   UserProfile,
   LoginCredentials,
@@ -36,15 +8,6 @@ import {
 } from "../types/auth";
 
 class AuthService {
-  private googleProvider: GoogleAuthProvider;
-
-  constructor() {
-    this.googleProvider = new GoogleAuthProvider();
-    this.googleProvider.setCustomParameters({
-      prompt: "select_account",
-    });
-  }
-
   // 이메일/비밀번호로 회원가입
   async register(credentials: RegisterCredentials): Promise<UserProfile> {
     try {
@@ -56,22 +19,29 @@ class AuthService {
         throw new Error("비밀번호는 최소 6자 이상이어야 합니다.");
       }
 
-      const userCredential = await createUserWithEmailAndPassword(
-        auth!,
-        credentials.email,
-        credentials.password
+      // Supabase 회원가입
+      const { data: authData, error: signUpError } = await supabase.auth.signUp(
+        {
+          email: credentials.email,
+          password: credentials.password,
+          options: {
+            data: {
+              display_name: credentials.displayName,
+            },
+          },
+        }
       );
 
-      const user = userCredential.user;
+      if (signUpError) throw signUpError;
 
-      // 사용자 프로필 업데이트
-      await updateProfile(user, {
-        displayName: credentials.displayName,
-      });
+      if (!authData.user) {
+        throw new Error("회원가입에 실패했습니다.");
+      }
 
-      // Firestore에 사용자 프로필 저장
-      const userProfile = await this.createUserProfile(user, {
+      // 사용자 프로필 생성
+      const userProfile = await this.createUserProfile(authData.user, {
         displayName: credentials.displayName,
+        nickname: credentials.displayName,
       });
 
       return userProfile;
@@ -84,16 +54,21 @@ class AuthService {
   // 이메일/비밀번호로 로그인
   async login(credentials: LoginCredentials): Promise<UserProfile> {
     try {
-      const userCredential = await signInWithEmailAndPassword(
-        auth!,
-        credentials.email,
-        credentials.password
-      );
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: credentials.email,
+        password: credentials.password,
+      });
 
-      const userProfile = await this.getUserProfile(userCredential.user.uid);
+      if (error) throw error;
+
+      if (!data.user) {
+        throw new Error("로그인에 실패했습니다.");
+      }
+
+      const userProfile = await this.getUserProfile(data.user.id);
       if (!userProfile) {
         // 프로필이 없으면 생성
-        return await this.createUserProfile(userCredential.user);
+        return await this.createUserProfile(data.user);
       }
 
       return userProfile;
@@ -106,43 +81,20 @@ class AuthService {
   // Google로 로그인
   async loginWithGoogle(): Promise<UserProfile> {
     try {
-      const userCredential = await signInWithPopup(auth!, this.googleProvider);
-      const user = userCredential.user;
-
-      let userProfile = await this.getUserProfile(user.uid);
-      if (!userProfile) {
-        // 새 사용자인 경우 프로필 생성
-        userProfile = await this.createUserProfile(user);
-      } else {
-        // 기존 사용자인 경우 정보 업데이트
-        await this.updateUserProfile(user.uid, {
-          displayName: user.displayName,
-          photoURL: user.photoURL,
-          updatedAt: new Date(),
-        });
-        userProfile = await this.getUserProfile(user.uid);
-      }
-
-      return userProfile!;
-    } catch (error) {
-      console.error("Google login error:", error);
-      throw this.handleAuthError(error as AuthError);
-    }
-  }
-
-  // 익명으로 로그인
-  async loginAnonymously(): Promise<UserProfile> {
-    try {
-      const userCredential = await signInAnonymously(auth!);
-      const user = userCredential.user;
-
-      const userProfile = await this.createUserProfile(user, {
-        displayName: `익명사용자_${user.uid.substring(0, 8)}`,
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: window.location.origin,
+        },
       });
 
-      return userProfile;
+      if (error) throw error;
+
+      // OAuth는 리다이렉트되므로 여기서 프로필을 반환하지 않음
+      // 실제 사용자 정보는 auth state change에서 처리됨
+      throw new Error("Google 로그인 처리 중입니다...");
     } catch (error) {
-      console.error("Anonymous login error:", error);
+      console.error("Google login error:", error);
       throw this.handleAuthError(error as AuthError);
     }
   }
@@ -150,7 +102,8 @@ class AuthService {
   // 로그아웃
   async logout(): Promise<void> {
     try {
-      await signOut(auth!);
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
     } catch (error) {
       console.error("Logout error:", error);
       throw new Error("로그아웃에 실패했습니다.");
@@ -163,14 +116,18 @@ class AuthService {
     additionalData?: Partial<UserProfile>
   ): Promise<UserProfile> {
     const userProfile: UserProfile = {
-      uid: user.uid,
+      uid: user.id,
       email: user.email,
-      displayName: user.displayName,
-      photoURL: user.photoURL,
-      isAnonymous: user.isAnonymous,
-      createdAt: new Date(),
+      displayName:
+        user.user_metadata?.display_name || additionalData?.displayName,
+      photoURL: user.user_metadata?.avatar_url,
+      isAnonymous: false,
+      createdAt: new Date(user.created_at),
       updatedAt: new Date(),
-      nickname: additionalData?.displayName || user.displayName || undefined,
+      nickname:
+        additionalData?.nickname ||
+        user.user_metadata?.display_name ||
+        undefined,
       bio: "",
       favoriteGenres: [],
       favoriteActors: [],
@@ -198,11 +155,32 @@ class AuthService {
       ...additionalData,
     };
 
-    await setDoc(doc(db, "users", user.uid), {
-      ...userProfile,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    const { error } = await supabase.from("users").insert([
+      {
+        id: user.id,
+        email: userProfile.email,
+        display_name: userProfile.displayName,
+        nickname: userProfile.nickname,
+        photo_url: userProfile.photoURL,
+        bio: userProfile.bio,
+        favorite_genres: userProfile.favoriteGenres,
+        favorite_actors: userProfile.favoriteActors,
+        favorite_directors: userProfile.favoriteDirectors,
+        stats: userProfile.stats,
+        preferences: userProfile.preferences,
+        created_at: userProfile.createdAt.toISOString(),
+        updated_at: userProfile.updatedAt.toISOString(),
+      },
+    ]);
+
+    if (error) {
+      console.error("Create user profile error:", error);
+      // 이미 존재하는 경우는 무시
+      if (error.code !== "23505") {
+        // unique_violation
+        throw error;
+      }
+    }
 
     return userProfile;
   }
@@ -210,16 +188,51 @@ class AuthService {
   // 사용자 프로필 조회
   async getUserProfile(uid: string): Promise<UserProfile | null> {
     try {
-      const docSnap = await getDoc(doc(db, "users", uid));
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        return {
-          ...data,
-          createdAt: data.createdAt?.toDate() || new Date(),
-          updatedAt: data.updatedAt?.toDate() || new Date(),
-        } as UserProfile;
+      const { data, error } = await supabase
+        .from("users")
+        .select("*")
+        .eq("id", uid)
+        .single();
+
+      if (error) {
+        if (error.code === "PGRST116") return null; // No rows found
+        throw error;
       }
-      return null;
+
+      return {
+        uid: data.id,
+        email: data.email,
+        displayName: data.display_name,
+        nickname: data.nickname,
+        photoURL: data.photo_url,
+        bio: data.bio,
+        favoriteGenres: data.favorite_genres || [],
+        favoriteActors: data.favorite_actors || [],
+        favoriteDirectors: data.favorite_directors || [],
+        stats: data.stats || {
+          postsCount: 0,
+          reviewsCount: 0,
+          discussionsCount: 0,
+          emotionsCount: 0,
+          likesReceived: 0,
+          commentsReceived: 0,
+        },
+        preferences: data.preferences || {
+          notifications: {
+            comments: true,
+            likes: true,
+            mentions: true,
+            newPosts: false,
+          },
+          privacy: {
+            showEmail: false,
+            showStats: true,
+          },
+        },
+        isAnonymous: false,
+        createdAt: new Date(data.created_at),
+        updatedAt: new Date(data.updated_at),
+      } as UserProfile;
     } catch (error) {
       console.error("Get user profile error:", error);
       return null;
@@ -232,18 +245,33 @@ class AuthService {
     updates: Partial<UserProfile>
   ): Promise<void> {
     try {
-      await updateDoc(doc(db, "users", uid), {
-        ...updates,
-        updatedAt: serverTimestamp(),
-      });
+      const updateData: any = {
+        updated_at: new Date().toISOString(),
+      };
 
-      // Firebase Auth 프로필도 업데이트
-      if (auth!.currentUser && (updates.displayName || updates.photoURL)) {
-        await updateProfile(auth!.currentUser, {
-          displayName: updates.displayName || auth!.currentUser.displayName,
-          photoURL: updates.photoURL || auth!.currentUser.photoURL,
-        });
-      }
+      if (updates.displayName !== undefined)
+        updateData.display_name = updates.displayName;
+      if (updates.nickname !== undefined)
+        updateData.nickname = updates.nickname;
+      if (updates.photoURL !== undefined)
+        updateData.photo_url = updates.photoURL;
+      if (updates.bio !== undefined) updateData.bio = updates.bio;
+      if (updates.favoriteGenres !== undefined)
+        updateData.favorite_genres = updates.favoriteGenres;
+      if (updates.favoriteActors !== undefined)
+        updateData.favorite_actors = updates.favoriteActors;
+      if (updates.favoriteDirectors !== undefined)
+        updateData.favorite_directors = updates.favoriteDirectors;
+      if (updates.stats !== undefined) updateData.stats = updates.stats;
+      if (updates.preferences !== undefined)
+        updateData.preferences = updates.preferences;
+
+      const { error } = await supabase
+        .from("users")
+        .update(updateData)
+        .eq("id", uid);
+
+      if (error) throw error;
     } catch (error) {
       console.error("Update profile error:", error);
       throw new Error("프로필 업데이트에 실패했습니다.");
@@ -253,17 +281,28 @@ class AuthService {
   // 프로필 이미지 업로드
   async uploadProfileImage(uid: string, file: File): Promise<string> {
     try {
-      const imageRef = ref(
-        storage,
-        `profile-images/${uid}/${Date.now()}_${file.name}`
-      );
-      const snapshot = await uploadBytes(imageRef, file);
-      const downloadURL = await getDownloadURL(snapshot.ref);
+      // 파일 이름 생성
+      const fileName = `${uid}/${Date.now()}_${file.name}`;
+
+      // Supabase Storage에 업로드
+      const { data, error: uploadError } = await supabase.storage
+        .from("profile-images")
+        .upload(fileName, file, {
+          cacheControl: "3600",
+          upsert: false,
+        });
+
+      if (uploadError) throw uploadError;
+
+      // 공개 URL 가져오기
+      const {
+        data: { publicUrl },
+      } = supabase.storage.from("profile-images").getPublicUrl(fileName);
 
       // 프로필 업데이트
-      await this.updateUserProfile(uid, { photoURL: downloadURL });
+      await this.updateUserProfile(uid, { photoURL: publicUrl });
 
-      return downloadURL;
+      return publicUrl;
     } catch (error) {
       console.error("Upload profile image error:", error);
       throw new Error("프로필 이미지 업로드에 실패했습니다.");
@@ -273,15 +312,15 @@ class AuthService {
   // 비밀번호 변경
   async changePassword(newPassword: string): Promise<void> {
     try {
-      if (!auth!.currentUser) {
-        throw new Error("로그인이 필요합니다.");
-      }
-
       if (newPassword.length < 6) {
         throw new Error("비밀번호는 최소 6자 이상이어야 합니다.");
       }
 
-      await updatePassword(auth!.currentUser, newPassword);
+      const { error } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+
+      if (error) throw error;
     } catch (error) {
       console.error("Change password error:", error);
       throw this.handleAuthError(error as AuthError);
@@ -291,90 +330,91 @@ class AuthService {
   // 이메일 변경
   async changeEmail(newEmail: string): Promise<void> {
     try {
-      if (!auth!.currentUser) {
-        throw new Error("로그인이 필요합니다.");
-      }
+      const { error } = await supabase.auth.updateUser({
+        email: newEmail,
+      });
 
-      await updateEmail(auth!.currentUser, newEmail);
-      await this.updateUserProfile(auth!.currentUser.uid, { email: newEmail });
+      if (error) throw error;
+
+      // 프로필도 업데이트
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user) {
+        await this.updateUserProfile(user.id, { email: newEmail });
+      }
     } catch (error) {
       console.error("Change email error:", error);
       throw this.handleAuthError(error as AuthError);
     }
   }
 
-  // 계정 삭제
+  // 계정 삭제 (Supabase는 클라이언트에서 직접 계정 삭제 불가)
   async deleteAccount(): Promise<void> {
     try {
-      if (!auth!.currentUser) {
-        throw new Error("로그인이 필요합니다.");
-      }
+      // RPC 함수 호출로 계정 삭제 요청
+      const { error } = await supabase.rpc("delete_user_account");
 
-      const uid = auth!.currentUser.uid;
-
-      // Firestore에서 사용자 데이터 삭제
-      await deleteDoc(doc(db, "users", uid));
-
-      // 프로필 이미지가 있다면 삭제
-      const userProfile = await this.getUserProfile(uid);
-      if (userProfile?.photoURL) {
-        try {
-          const imageRef = ref(storage, userProfile.photoURL);
-          await deleteObject(imageRef);
-        } catch (error) {
-          console.log("Profile image deletion failed:", error);
-        }
-      }
-
-      // Firebase Auth에서 계정 삭제
-      await deleteUser(auth!.currentUser);
+      if (error) throw error;
     } catch (error) {
       console.error("Delete account error:", error);
-      throw this.handleAuthError(error as AuthError);
+      throw new Error("계정 삭제에 실패했습니다. 관리자에게 문의하세요.");
     }
   }
 
   // 인증 상태 변경 리스너
   onAuthStateChanged(callback: (user: UserProfile | null) => void) {
-    return onAuthStateChanged(auth!, async (user) => {
-      if (user) {
-        const userProfile = await this.getUserProfile(user.uid);
+    return supabase.auth.onAuthStateChange(async (event, session) => {
+      if (session?.user) {
+        // OAuth 로그인 후 프로필 생성/조회
+        let userProfile = await this.getUserProfile(session.user.id);
+        if (!userProfile) {
+          userProfile = await this.createUserProfile(session.user);
+        }
         callback(userProfile);
       } else {
         callback(null);
       }
-    });
+    }).data.subscription;
   }
 
   // 현재 사용자 정보 가져오기
-  getCurrentUser(): User | null {
-    return auth!.currentUser;
+  async getCurrentUser(): Promise<User | null> {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    return user;
   }
 
   // 에러 처리
-  private handleAuthError(error: AuthError): Error {
-    switch (error.code) {
-      case "auth/user-not-found":
-        return new Error("등록되지 않은 이메일입니다.");
-      case "auth/wrong-password":
-        return new Error("비밀번호가 올바르지 않습니다.");
-      case "auth/email-already-in-use":
-        return new Error("이미 사용 중인 이메일입니다.");
-      case "auth/weak-password":
-        return new Error("비밀번호가 너무 약합니다.");
-      case "auth/invalid-email":
-        return new Error("올바르지 않은 이메일 형식입니다.");
-      case "auth/too-many-requests":
-        return new Error(
-          "너무 많은 시도를 했습니다. 잠시 후 다시 시도해주세요."
-        );
-      case "auth/network-request-failed":
-        return new Error("네트워크 오류가 발생했습니다.");
-      case "auth/popup-closed-by-user":
-        return new Error("로그인 창이 닫혔습니다.");
-      default:
-        return new Error(error.message || "인증 오류가 발생했습니다.");
+  private handleAuthError(error: any): Error {
+    const message = error?.message || "";
+
+    if (message.includes("Invalid login credentials")) {
+      return new Error("이메일 또는 비밀번호가 올바르지 않습니다.");
     }
+    if (message.includes("Email not confirmed")) {
+      return new Error(
+        "이메일 인증이 완료되지 않았습니다. 이메일을 확인하여 인증을 완료해주세요."
+      );
+    }
+    if (message.includes("User already registered")) {
+      return new Error("이미 사용 중인 이메일입니다.");
+    }
+    if (message.includes("Password should be at least 6 characters")) {
+      return new Error("비밀번호는 최소 6자 이상이어야 합니다.");
+    }
+    if (message.includes("email_address_invalid")) {
+      return new Error("올바르지 않은 이메일 형식입니다.");
+    }
+    if (message.includes("signup_disabled")) {
+      return new Error("회원가입이 일시적으로 중단되었습니다.");
+    }
+    if (message.includes("too_many_requests")) {
+      return new Error("너무 많은 시도를 했습니다. 잠시 후 다시 시도해주세요.");
+    }
+
+    return new Error(message || "인증 오류가 발생했습니다.");
   }
 }
 
